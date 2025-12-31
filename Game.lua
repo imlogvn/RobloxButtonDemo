@@ -5,12 +5,13 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
+local CollectionService = game:GetService("CollectionService")
+local PhysicsService = game:GetService("PhysicsService")
 
 ------------------------
--- FOLDERS & OBJECTS
+-- OBJECTS
 ------------------------
 local Workspace = workspace
-local PadsFolder = Workspace:WaitForChild("Pads")
 local StartPad = Workspace:WaitForChild("Pad")
 local GoalDoor = Workspace:WaitForChild("Goal Door")
 local OrderFolder = Workspace:WaitForChild("Order")
@@ -18,92 +19,90 @@ local OrderFolder = Workspace:WaitForChild("Order")
 ------------------------
 -- SETTINGS
 ------------------------
-local SETTINGS = {
-	TimeLimit = 100, -- seconds
-	ResetDelay = 5, -- seconds after success
-	DefaultPadColor = Color3.fromRGB(163, 162, 165),
+local SETTINGS = table.freeze({
+	TimeLimit = 100,
+	ResetDelay = 5,
+	DefaultPadColor = Color3.fromRGB(163,162,165),
 	ActivatedTransparency = 1,
 	DoorTweenTime = 1,
 	EnableSounds = true,
 	EnableParticles = true,
-}
+})
 
 local COLOR_PALETTE = {
-	Color3.fromRGB(255, 60, 60),   -- Red
-	Color3.fromRGB(60, 180, 75),   -- Green
-	Color3.fromRGB(0, 130, 200),   -- Blue
-	Color3.fromRGB(245, 130, 48),  -- Orange
-	Color3.fromRGB(40, 8, 50),  -- Purple
-	Color3.fromRGB(70, 240, 240),  -- Cyan
-	Color3.fromRGB(255, 0, 251),  -- Pink
-	Color3.fromRGB(210, 245, 60),  -- Lime
-	Color3.fromRGB(250, 190, 212), -- Light Pink
-	Color3.fromRGB(0, 128, 128),   -- Teal
+	Color3.fromRGB(255,60,60),
+	Color3.fromRGB(60,180,75),
+	Color3.fromRGB(0,130,200),
+	Color3.fromRGB(245,130,48),
+	Color3.fromRGB(40,8,50),
+	Color3.fromRGB(70,240,240),
+	Color3.fromRGB(255,0,251),
+	Color3.fromRGB(210,245,60),
+	Color3.fromRGB(250,190,212),
+	Color3.fromRGB(0,128,128),
 }
 
 ------------------------
--- STATE VARIABLES
+-- STATE
 ------------------------
 local GameState = {
 	InProgress = false,
 	Timer = 0,
 	PadsTouched = 0,
 	CurrentIndex = 1,
-	PadCount = #PadsFolder:GetChildren(),
 }
+
+local RNG = Random.new()
+
+------------------------
+-- COLLISION GROUPS (ADVANCED)
+------------------------
+pcall(function()
+	PhysicsService:CreateCollisionGroup("Players")
+	PhysicsService:CreateCollisionGroup("PuzzlePads")
+end)
+
+PhysicsService:CollisionGroupSetCollidable("Players", "PuzzlePads", true)
+PhysicsService:CollisionGroupSetCollidable("PuzzlePads", "PuzzlePads", false)
+
+------------------------
+-- GET SORTED PADS
+------------------------
+local function GetSortedPads()
+	local pads = CollectionService:GetTagged("PuzzlePad")
+
+	table.sort(pads, function(a, b)
+		return (tonumber(a.Name) or 0) < (tonumber(b.Name) or 0)
+	end)
+
+	return pads
+end
 
 ------------------------
 -- TWEENS
 ------------------------
-local OpenTween = TweenService:Create(
-	GoalDoor.Door,
-	TweenInfo.new(
-		SETTINGS.DoorTweenTime,
-		Enum.EasingStyle.Linear,
-		Enum.EasingDirection.In
-	),
-	{
-		Size = GoalDoor.Open.Size,
-		Position = GoalDoor.Open.Position
-	}
+local DoorTweenInfo = TweenInfo.new(
+	SETTINGS.DoorTweenTime,
+	Enum.EasingStyle.Linear,
+	Enum.EasingDirection.In
 )
 
-local CloseTween = TweenService:Create(
-	GoalDoor.Door,
-	TweenInfo.new(
-		SETTINGS.DoorTweenTime,
-		Enum.EasingStyle.Linear,
-		Enum.EasingDirection.In
-	),
-	{
-		Size = GoalDoor.Closed.Size,
-		Position = GoalDoor.Closed.Position
-	}
-)
+local OpenTween = TweenService:Create(GoalDoor.Door, DoorTweenInfo, {
+	Size = GoalDoor.Open.Size,
+	Position = GoalDoor.Open.Position
+})
+
+local CloseTween = TweenService:Create(GoalDoor.Door, DoorTweenInfo, {
+	Size = GoalDoor.Closed.Size,
+	Position = GoalDoor.Closed.Position
+})
 
 ------------------------
--- UTILITY FUNCTIONS
+-- UTIL
 ------------------------
-
-local function GetRandomColors(count)
-	assert(count <= #COLOR_PALETTE, "Not enough colors in palette!")
-
-	-- Copy palette so we don’t modify original
-	local pool = table.clone(COLOR_PALETTE)
-	local selected = {}
-
-	for i = 1, count do
-		local index = math.random(1, #pool)
-		table.insert(selected, pool[index])
-		table.remove(pool, index)
-	end
-
-	return selected
-end
-
-local function ShuffleTable(tbl)
+local function Shuffle(tbl)
 	for i = #tbl, 2, -1 do
-		local j = math.random(1, i)
+		local j = RNG:NextInteger(1, i)
 		tbl[i], tbl[j] = tbl[j], tbl[i]
 	end
 end
@@ -115,25 +114,25 @@ local function ClearFolder(folder)
 end
 
 ------------------------
--- VISUAL / FX
+-- FX
 ------------------------
 local function PlayPadEffect(pad)
 	if not SETTINGS.EnableParticles then return end
 
-	local particle = Instance.new("ParticleEmitter")
-	particle.Rate = 50
-	particle.Lifetime = NumberRange.new(0.5)
-	particle.Speed = NumberRange.new(2)
-	particle.Parent = pad
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Rate = 50
+	emitter.Lifetime = NumberRange.new(0.5)
+	emitter.Speed = NumberRange.new(2)
+	emitter.Parent = pad
 
-	Debris:AddItem(particle, 0.6)
+	Debris:AddItem(emitter, 0.6)
 end
 
 local function PlayDoorSound()
 	if not SETTINGS.EnableSounds then return end
 
 	local sound = Instance.new("Sound")
-	sound.SoundId = "rbxassetid://9118828562" -- example
+	sound.SoundId = "rbxassetid://9118828562"
 	sound.Volume = 1
 	sound.Parent = GoalDoor.Door
 	sound:Play()
@@ -142,36 +141,61 @@ local function PlayDoorSound()
 end
 
 ------------------------
+-- CHARACTER COLLISION (ADVANCED)
+------------------------
+local function SetCharacterCollision(character)
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") then
+			PhysicsService:SetPartCollisionGroup(part, "Players")
+		end
+	end
+end
+
+Players.PlayerAdded:Connect(function(player)
+	player.CharacterAdded:Connect(SetCharacterCollision)
+end)
+
+------------------------
 -- PUZZLE GENERATION
 ------------------------
 local function GeneratePuzzle()
 	ClearFolder(OrderFolder)
 
-	local pads = PadsFolder:GetChildren()
-	local colors = GetRandomColors(#pads)
-
+	local pads = GetSortedPads()
+	local colors = table.clone(COLOR_PALETTE)
+	Shuffle(colors)
+	
+	table.sort(pads, function(a, b)
+		return (tonumber(a.Name) or 0) < (tonumber(b.Name) or 0)
+	end)
+	
 	for i, pad in ipairs(pads) do
 		pad.Color = colors[i]
+		pad.Transparency = 0
+		pad:SetAttribute("HasTouched", false)
+		PhysicsService:SetPartCollisionGroup(pad, "PuzzlePads")
 	end
 
 	local order = {}
 	for i = 1, #pads do
 		order[i] = i
 	end
+	Shuffle(order)
 
-	ShuffleTable(order)
+	for i, padIndex in ipairs(order) do
+		GoalDoor[i].Color = pads[padIndex].Color
 
-	for i, padIndex in ipairs(order) do -- ex. i=1 padIndex=3
-		GoalDoor[i].Color = workspace.Pads[padIndex].Color
-		local value = Instance.new("NumberValue")
+		local value = Instance.new("IntValue")
 		value.Name = tostring(i)
 		value.Value = padIndex
 		value.Parent = OrderFolder
 	end
+
+	GameState.PadCount = #pads
 end
 
 ------------------------
--- RESET FUNCTION
+-- RESET
 ------------------------
 local function ResetGame()
 	GameState.InProgress = false
@@ -182,13 +206,10 @@ local function ResetGame()
 	StartPad.Transparency = 0
 	CloseTween:Play()
 
-	for _, pad in ipairs(PadsFolder:GetChildren()) do
-		pad.Transparency = 0
+	for _, pad in ipairs(GetSortedPads()) do
 		pad.Color = SETTINGS.DefaultPadColor
-
-		if pad:FindFirstChild("HasTouched") then
-			pad.HasTouched:Destroy()
-		end
+		pad.Transparency = 0
+		pad:SetAttribute("HasTouched", false)
 	end
 
 	for _, part in ipairs(GoalDoor:GetChildren()) do
@@ -201,12 +222,10 @@ local function ResetGame()
 end
 
 ------------------------
--- GAME START
+-- START GAME
 ------------------------
 local function StartGame()
-	if GameState.InProgress then 
-		return 
-	end
+	if GameState.InProgress then return end
 
 	GameState.InProgress = true
 	GameState.Timer = SETTINGS.TimeLimit
@@ -217,12 +236,12 @@ local function StartGame()
 	GeneratePuzzle()
 
 	task.spawn(function()
-		while GameState.Timer > 0 and GameState.InProgress do
+		for _ = 1, SETTINGS.TimeLimit do
+			if not GameState.InProgress then break end
 			task.wait(1)
 			GameState.Timer -= 1
 
 			if GameState.PadsTouched >= GameState.PadCount then
-				GameState.Timer = 0
 				PlayDoorSound()
 				OpenTween:Play()
 				task.wait(SETTINGS.ResetDelay)
@@ -230,21 +249,21 @@ local function StartGame()
 				return
 			end
 		end
-
 		ResetGame()
 	end)
 end
 
 ------------------------
--- PAD TOUCH HANDLING
+-- PAD TOUCH LOGIC (SECURE)
 ------------------------
-for _, pad in ipairs(PadsFolder:GetChildren()) do
+for _, pad in ipairs(GetSortedPads()) do
 	pad.Touched:Connect(function(hit)
 		if not GameState.InProgress then return end
-		if pad:FindFirstChild("HasTouched") then return end
+		if pad:GetAttribute("HasTouched") then return end
 
-		local humanoid = hit.Parent:FindFirstChild("Humanoid")
-		if not humanoid then return end
+		local character = hit:FindFirstAncestorOfClass("Model")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then return end
 
 		local orderValue = OrderFolder:FindFirstChild(tostring(GameState.CurrentIndex))
 		if not orderValue then return end
@@ -254,11 +273,8 @@ for _, pad in ipairs(PadsFolder:GetChildren()) do
 			GameState.CurrentIndex += 1
 
 			pad.Transparency = SETTINGS.ActivatedTransparency
+			pad:SetAttribute("HasTouched", true)
 			PlayPadEffect(pad)
-
-			local tag = Instance.new("BoolValue")
-			tag.Name = "HasTouched"
-			tag.Parent = pad
 		end
 	end)
 end
@@ -267,23 +283,21 @@ end
 -- START PAD
 ------------------------
 StartPad.Touched:Connect(function(hit)
-	if hit.Parent:FindFirstChild("Humanoid") then
+	local character = hit:FindFirstAncestorOfClass("Model")
+	if character and character:FindFirstChildOfClass("Humanoid") then
 		StartGame()
 	end
 end)
 
 ------------------------
--- GUI TIMER UPDATE
+-- TIMER GUI
 ------------------------
 RunService.Heartbeat:Connect(function()
-	if StartPad:FindFirstChild("BillboardGui") then
-		local label = StartPad.BillboardGui:FindFirstChild("TextLabel")
-		if label then
-			if GameState.InProgress == true then
-				label.Text = tostring(GameState.Timer)
-			else
-				label.Text = "BEGIN HERE"
-			end
-		end
-	end
+	local gui = StartPad:FindFirstChild("BillboardGui")
+	if not gui then return end
+
+	local label = gui:FindFirstChild("TextLabel")
+	if not label then return end
+
+	label.Text = GameState.InProgress and tostring(GameState.Timer) or "BEGIN HERE"
 end)
